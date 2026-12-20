@@ -54,7 +54,7 @@ The CSV can be passed directly to the companion [Sales Report Automation](https:
 | `GET /health` | Process health |
 | `POST /products` | Create a product with opening stock |
 | `GET /products` | List catalog items with pagination |
-| `POST /products/{sku}/restock` | Add stock |
+| `POST /products/{sku}/restock` | Add stock while preserving room for cancellations |
 | `POST /orders` | Create an order and reserve stock |
 | `GET /orders/{order_id}` | Retrieve an order with line items |
 | `PATCH /orders/{order_id}/status` | Complete or cancel an order |
@@ -77,5 +77,11 @@ Example order body. Set the request header `Idempotency-Key` to `demo-order-001`
 - The order record claims the retry key before stock is touched. Stock updates process SKUs in a stable order. If a line cannot be filled, the transaction rolls back the earlier reservations and the key claim.
 - The status update only changes a pending order. Returning to the same final state is a no-op. Cancellation and stock restoration share the same transaction.
 - This demo targets local use with a small dataset. A public deployment would need authentication, managed migrations, and bounded exports.
+
+### Why can a restock return 409?
+
+A SKU can hold up to 1,000,000 units, including units reserved for pending orders. For example, suppose 999,995 units are available and five are reserved. Adding one more would prevent a full cancellation. The API returns HTTP 409 and rolls back the restock. Completing an order frees its reserved capacity. Cancelling it moves those units back into available stock.
+
+[See the regression tests](tests/test_orders_api.py) for both outcomes.
 
 Tests exercise competing requests for the last unit, concurrent replays, rollback of a partially fillable order, the cancellation rule, and the CSV contract.
