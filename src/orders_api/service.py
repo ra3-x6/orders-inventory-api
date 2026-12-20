@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Connection, Engine, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .database import order_lines, orders, products
@@ -56,6 +56,15 @@ def restock(engine: Engine, sku: str, quantity: int) -> Product:
             .one_or_none()
         )
         if row is not None:
+            # The update locks this SKU. Count reservations after acquiring the lock
+            # so a concurrent order cannot consume cancellation capacity unnoticed.
+            reserved = db.scalar(
+                select(func.coalesce(func.sum(order_lines.c.quantity), 0))
+                .select_from(order_lines.join(orders))
+                .where(order_lines.c.sku == sku, orders.c.status == "pending")
+            )
+            if row["stock"] + reserved > 1_000_000:
+                raise OrderError(409, f"Restock would block cancellation for {sku}")
             return Product.model_validate(dict(row))
         if db.scalar(select(products.c.sku).where(products.c.sku == sku)) is None:
             raise OrderError(404, f"Unknown SKU: {sku}")
