@@ -134,3 +134,25 @@ def test_completed_order_keeps_its_reservation(client):
     assert client.patch(endpoint, json={"status": "completed"}).status_code == 200
     assert client.patch(endpoint, json={"status": "cancelled"}).status_code == 409
     assert stocks(client) == {"TEA": 1}
+
+
+def test_restock_leaves_room_to_cancel_all_pending_orders(client):
+    add_product(client, stock=999_999)
+    first = place_order(client, "first", ("TEA", 2)).json()
+    second = place_order(client, "second", ("TEA", 3)).json()
+    assert client.post("/products/TEA/restock", json={"quantity": 1}).status_code == 200
+    assert client.post("/products/TEA/restock", json={"quantity": 1}).status_code == 409
+    assert stocks(client)["TEA"] == 999_995
+    for order in (second, first):
+        endpoint = f"/orders/{order['id']}/status"
+        assert client.patch(endpoint, json={"status": "cancelled"}).status_code == 200
+    assert stocks(client)["TEA"] == 1_000_000
+
+
+def test_completed_order_releases_restock_capacity(client):
+    add_product(client, stock=1_000_000)
+    order = place_order(client, "sale", ("TEA", 1)).json()
+    endpoint = f"/orders/{order['id']}/status"
+    assert client.patch(endpoint, json={"status": "completed"}).status_code == 200
+    assert client.post("/products/TEA/restock", json={"quantity": 1}).status_code == 200
+    assert stocks(client)["TEA"] == 1_000_000
